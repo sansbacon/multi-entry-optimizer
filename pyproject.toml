@@ -40,7 +40,7 @@ dev = [
     "pytest>=8,<10",
     "ruff>=0.17,<0.18",
     "mypy>=2.4,<3",
-    "scipy-stubs>=1.18",
+    "scipy-stubs>=1.18; python_version >= '3.12'",  # stubs track SciPy, which needs 3.12+; mypy runs on 3.12
 ]
 
 [project.urls]
