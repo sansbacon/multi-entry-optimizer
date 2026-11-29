@@ -15,7 +15,7 @@ Scope and limits (read before using):
     standardized (z-score) coordinates, not a transcription of the
     paper's extracted closed-form bound (Eq. 2.4): that extraction has
     apparent scale/normalization ambiguities that were not independently
-    re-derivable with confidence (see PAPER_IMPLEMENTATION_PLAN.md).
+    re-derivable with confidence.
   * `U2(S)`, the second-order inclusion-exclusion surrogate, is NOT a
     calibrated probability and is NOT guaranteed monotonic in S: it can
     be negative, and adding one more lineup can decrease it. It is

@@ -5,7 +5,7 @@ All fixtures here use synthetic, hand-constructed covariance structures
 (factor models built for testability), not estimates from real NFL data.
 These tests establish mathematical/MILP correctness only; they do not
 establish that any variance/covariance target improves real contest
-performance (see PAPER_IMPLEMENTATION_PLAN.md Phase 3/4).
+performance.
 """
 
 import itertools

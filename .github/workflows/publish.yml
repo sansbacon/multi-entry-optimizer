@@ -4,7 +4,8 @@ name: Publish to PyPI
 # Publishing (OIDC) -- no API token is stored as a GitHub secret. Before
 # this workflow can succeed, the PyPI project must have this repository
 # and workflow filename registered as a trusted publisher (one-time
-# manual setup on pypi.org; see PUBLICATION_PLAN.md Phase F).
+# manual setup on pypi.org: owner sansbacon, repository
+# multi-entry-optimizer, workflow publish.yml, environment pypi).
 on:
   push:
     tags:

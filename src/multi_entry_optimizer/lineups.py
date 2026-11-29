@@ -381,10 +381,9 @@ def dst_conflict_rows(
     """Rows forbidding a selected DST from facing its own offense, as
     either the default aggregate ("big-M") form or a pairwise-disaggregated
     form. Both forms define the IDENTICAL feasible region for binary
-    variables; they differ only in solver performance. See
-    PAPER_IMPLEMENTATION_PLAN.md Phase 5 for the measured comparison
-    (this function exists so formulation_experiments.py can build the
-    pairwise alternative without duplicating the rest of build_model)."""
+    variables; they differ only in solver performance. In measured
+    benchmarks the pairwise form added rows without a speed gain, so
+    build_model uses the aggregate form (see CHANGELOG.md, Phase 5)."""
     if formulation not in ("aggregate", "pairwise"):
         raise ValueError(f"Unknown DST formulation: {formulation!r}")
     rows: list[tuple[dict[int, float], float, float]] = []
@@ -573,8 +572,9 @@ def generate_lineups(players: Sequence[Player], config: Config = Config()) -> tu
                     # both moments and variance_floor to be set.
                     assert config.correlation_ceiling is not None and config.variance_floor is not None
                     # Conservative covariance bound implied by a desired
-                    # correlation ceiling; see PAPER_IMPLEMENTATION_PLAN.md
-                    # Phase 3 for why this is conservative, not exact.
+                    # correlation ceiling. Conservative, not exact: it
+                    # uses variance_floor as a lower bound on the new
+                    # lineup's variance.
                     previous_variance = max(0.0, float(x_vector @ data.sigma @ x_vector))
                     cap = config.correlation_ceiling * math.sqrt(config.variance_floor * previous_variance)
                 coefficients = {i: float(cross[i]) for i in range(len(players)) if cross[i] != 0}

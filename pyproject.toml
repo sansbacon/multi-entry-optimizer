@@ -27,6 +27,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Games/Entertainment",
     "Topic :: Office/Business :: Financial",
     "Topic :: Scientific/Engineering :: Mathematics",
@@ -35,7 +36,7 @@ classifiers = [
 dependencies = ["scipy>=1.11,<2", "numpy>=1.24,<3"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "highspy>=1.10,<2"]
+dev = ["pytest>=8,<10"]
 
 [project.urls]
 Homepage = "https://github.com/sansbacon/multi-entry-optimizer"

@@ -12,11 +12,10 @@ This project implements and extends the integer-programming approach of
 Hunter, Vielma, and Zaman's *Picking Winners Using Integer Programming*
 (freely available on [arXiv](https://arxiv.org/abs/1604.01455)), adapted
 from the authors' own fantasy-hockey reference implementation
-([`picking_winners.jl`](picking_winners.jl)) to NFL classic-contest rules.
-See [NOTICE.md](NOTICE.md) for full attribution and licensing details,
-and [PAPER_IMPLEMENTATION_PLAN.md](PAPER_IMPLEMENTATION_PLAN.md) and
-[CHANGELOG.md](CHANGELOG.md) for the paper-to-code gap analysis and
-full development history.
+([dscotthunter/Fantasy-Hockey-IP-Code](https://github.com/dscotthunter/Fantasy-Hockey-IP-Code))
+to NFL classic-contest rules. See [NOTICE.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/NOTICE.md) for full
+attribution and licensing details, and [CHANGELOG.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/CHANGELOG.md) for
+the full development history.
 
 ## Install
 
@@ -99,7 +98,7 @@ are normalized to uppercase. Empty pools, missing values, duplicate IDs,
 invalid positions, and inconsistent opponents are rejected.
 Supply only available players from the selected contest; the optimizer
 does not fetch projections, injuries, start times, or salary feeds.
-[`examples/players.csv`](examples/players.csv) is entirely fictional and
+[`examples/players.csv`](https://github.com/sansbacon/multi-entry-optimizer/blob/main/examples/players.csv) is entirely fictional and
 illustrates the schema.
 
 ## NFL classic presets
@@ -257,9 +256,9 @@ bounds each new lineup's covariance against every previously generated
 lineup; `correlation_ceiling` (requires `variance_floor`) converts a
 correlation ceiling into a conservative covariance bound (documented as
 conservative, not an exact correlation constraint). **Disabled by
-default**: with `moments=None`, behavior is unchanged. See
-[PAPER_IMPLEMENTATION_PLAN.md](PAPER_IMPLEMENTATION_PLAN.md#phase-3-optional-moment-aware-sequential-milp--implemented)
-for the full constraint derivation.
+default**: with `moments=None`, behavior is unchanged. See the
+docstrings of `Moments`, `Config`, and `build_model` for the full
+constraint definitions.
 
 ### Probability diagnostics (optional)
 
@@ -297,9 +296,9 @@ comparison.coverage_success_rate
 
 `greedy_scenario_coverage`'s `1 - 1/e` approximation guarantee applies to
 the specific finite candidate/scenario set used, not the true unknown NFL
-score distribution or the full feasible lineup universe. See
-[PAPER_IMPLEMENTATION_PLAN.md](PAPER_IMPLEMENTATION_PLAN.md#phase-4-probability-diagnostics-and-optional-portfolio-selection--implemented)
-for the full function reference and every stated limitation.
+score distribution or the full feasible lineup universe. See the
+`multi_entry_optimizer.probability` module docstrings for the full
+function reference and every stated limitation.
 
 ### Historical evaluation (optional tooling)
 
@@ -330,9 +329,9 @@ summary = me.summarize_replay_trials(results, top_k=(1, 10), success_thresholds=
 Every realized-score and projection lookup is strict: a missing player ID
 raises `ValueError` rather than silently scoring zero. `mode="additive"`
 instead adds generated entries to the recorded field as-is, ignoring the
-contest's capacity limit. See
-[PAPER_IMPLEMENTATION_PLAN.md](PAPER_IMPLEMENTATION_PLAN.md#phase-2-historical-evaluation-and-parameter-calibration--tooling-implemented)
-for the full function reference, chronological train/validation/test
+contest's capacity limit. See the
+`multi_entry_optimizer.evaluation` module docstrings for the full
+function reference, chronological train/validation/test
 splitting, overlap-policy selection, projection blending, and pairwise
 correlation estimation.
 
@@ -392,28 +391,24 @@ Measured on Windows 11, Python 3.12.13, NumPy 2.4.4, SciPy 1.18.0, and
 highspy 1.15.1: SciPy's bundled HiGHS was faster than native `highspy`
 bindings on the benchmarked workloads (roughly 12% faster in the final
 timed run of a 20-lineup/192-player synthetic benchmark; see
-[CHANGELOG.md](CHANGELOG.md) for full numbers from this and the later
+[CHANGELOG.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/CHANGELOG.md) for full numbers from this and the later
 expanded-model benchmark). This is the fastest **measured candidate for
 this project's workloads**, not proof of the fastest library for every
 slate; CBC, GLPK, SCIP, and OR-Tools CP-SAT were not benchmarked.
-Re-run `benchmark.py`/`formulation_experiments.py` on representative real
-slates before changing backends.
+Benchmark on representative real slates before changing backends.
 
 ## Development
 
 ```powershell
 python -m pip install -e ".[dev]"
 python -m pytest tests\ -q
-python benchmark.py --teams 16 --lineups 20 --repeats 3
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development workflow,
-[CHANGELOG.md](CHANGELOG.md) for release history, and
-[PAPER_IMPLEMENTATION_PLAN.md](PAPER_IMPLEMENTATION_PLAN.md) for the
-paper-to-code gap analysis behind every phase above.
+See [CONTRIBUTING.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/CONTRIBUTING.md) for the full development workflow
+and [CHANGELOG.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/CHANGELOG.md) for release history.
 
 ## License
 
-MIT (see [LICENSE](LICENSE)) for this project's own Python source. This
-does **not** cover `picking_winners.jl`, which remains under its original
-authors' Mozilla Public License 2.0 — see [NOTICE.md](NOTICE.md).
+MIT (see [LICENSE](https://github.com/sansbacon/multi-entry-optimizer/blob/main/LICENSE)) for this project's own Python source. Portions
+began as a conversion of the paper authors' Mozilla Public License 2.0
+Julia reference code — see [NOTICE.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/NOTICE.md).

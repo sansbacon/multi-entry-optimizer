@@ -1,7 +1,6 @@
 """Tests for multi_entry_optimizer.evaluation (Phase 2).
 
-All fixtures here are synthetic/fabricated. Per PAPER_IMPLEMENTATION_PLAN.md,
-these tests establish the evaluator's arithmetic correctness only; they
+All fixtures here are synthetic/fabricated. These tests establish the evaluator's arithmetic correctness only; they
 cannot and do not establish that any strategy performs well in real NFL
 contests, since no real historical NFL contest/projection data is used.
 """
