@@ -4,9 +4,8 @@ Part of the `multi_entry_optimizer` package; import as
 `multi_entry_optimizer.evaluation`. Previously the top-level
 `historical_evaluation.py`; see CHANGELOG.md for the rename.
 
-Implements Phase 2 of PAPER_IMPLEMENTATION_PLAN.md: an evaluator kept
-separate from lineup generation (multi_entry_optimizer.lineups) and from
-the solver-performance benchmark (benchmark.py). This module answers
+Implements Phase 2 (see CHANGELOG.md): an evaluator kept separate from
+lineup generation (multi_entry_optimizer.lineups). This module answers
 "how would a set of generated
 entries have performed in a real historical contest?", not "which lineup
 should I generate?".

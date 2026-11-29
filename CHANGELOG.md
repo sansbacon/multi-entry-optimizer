@@ -4,17 +4,17 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this
 project uses [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-11-29
 
 Initial release: a from-scratch Python port of
-[`picking_winners.jl`](picking_winners.jl) to NFL classic-contest daily
+[the authors' Julia reference code](https://github.com/dscotthunter/Fantasy-Hockey-IP-Code) (`picking_winners.jl`) to NFL classic-contest daily
 fantasy sports, converted from hockey rules to NFL rules and then
 extended across five phases derived from reviewing the paper the Julia
 code implements (Hunter, Vielma, and Zaman, *Picking Winners Using
-Integer Programming*). Full technical detail, acceptance criteria, and
-measured benchmark numbers for every phase are in
-[PAPER_IMPLEMENTATION_PLAN.md](PAPER_IMPLEMENTATION_PLAN.md); this entry
-is a summary.
+Integer Programming*). This entry summarizes each phase. Phase 0 and
+Phase 5 mention dev-only benchmark scripts that were used during
+development; they are not in the public repository (see "Packaging"
+below).
 
 ### Phase 0: initial conversion
 
@@ -141,3 +141,11 @@ is a summary.
 - Excluded `Picking-Winners.pdf` and `documents/*.md` (substantial
   extracted manuscript text) from version control; see
   [NOTICE.md](NOTICE.md).
+- Removed third-party and development-only material from the public
+  repository: `picking_winners.jl` (now linked to its original
+  repository instead), the internal paper-implementation plan, and the
+  dev-only `benchmark.py`/`formulation_experiments.py` scripts together
+  with their 17 tests. The released test suite has 189 tests.
+- Added a `py.typed` marker so type checkers use the package's inline
+  type hints, and added Python 3.14 to the supported versions and CI
+  matrix.

@@ -1,8 +1,7 @@
 # Notice: provenance, attribution, and third-party materials
 
-This project's original Python source (`src/multi_entry_optimizer/`,
-`benchmark.py`, `formulation_experiments.py`, and `tests/`) is made
-available under the MIT License (see `LICENSE`). This file documents its
+This project's original Python source (`src/multi_entry_optimizer/`
+and `tests/`) is made available under the MIT License (see `LICENSE`). This file documents its
 provenance and a licensing nuance worth your attention before the first
 public release.
 
@@ -25,13 +24,14 @@ PyPI package (the local working copy used during development,
 separate redistribution question for the publisher's own PDF formatting
 and layout.
 
-## `picking_winners.jl` and its relationship to this project
+## The authors' Julia reference code and its relationship to this project
 
-`picking_winners.jl` in this repository is the original authors' Julia
-reference implementation (for fantasy *hockey*), retained for provenance.
-It comes from the paper authors' own repository,
+The paper's authors published a Julia reference implementation (for
+fantasy *hockey*), `picking_winners.jl`, in their own repository,
 <https://github.com/dscotthunter/Fantasy-Hockey-IP-Code>, which is
-licensed under the **Mozilla Public License 2.0 (MPL-2.0)**.
+licensed under the **Mozilla Public License 2.0 (MPL-2.0)**. That file
+is not included in this repository or the PyPI package; see the link
+above for the original.
 
 **This Python package began as a conversion of `picking_winners.jl`**
 (adapting its modeling approach from hockey to NFL classic-contest
@@ -57,5 +57,5 @@ If you want certainty rather than a good-faith reading, consult a
 lawyer before relying on this for commercial use; at minimum, retain
 this notice and the attribution above if you redistribute.
 
-`picking_winners.jl` itself is **not** covered by this repository's MIT
+`picking_winners.jl` itself is **not** covered by this project's MIT
 license grant -- it remains under its original authors' MPL-2.0 terms.
