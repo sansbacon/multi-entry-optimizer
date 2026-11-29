@@ -40,18 +40,23 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Callable, Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy import stats
 
 from .lineups import (
-    Config, Lineup, Moments, Player, generate_lineups, lineup_covariance,
-    lineup_variance, validate_moments,
+    Config,
+    Lineup,
+    Moments,
+    Player,
+    generate_lineups,
+    lineup_covariance,
+    lineup_variance,
+    validate_moments,
 )
-
 
 # ---------------------------------------------------------------------------
 # Gaussian success-probability diagnostics

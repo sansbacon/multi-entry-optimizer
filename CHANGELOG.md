@@ -4,6 +4,46 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - Unreleased
+
+### Added
+
+- **Exposure limits** ([#2](https://github.com/sansbacon/multi-entry-optimizer/issues/2)):
+  `Config.max_exposure`, `Config.min_exposure` (per-player fractions of
+  `num_lineups`) and `Config.global_max_exposure`; CLI `--max-exposure
+  ID=FRACTION`, `--min-exposure ID=FRACTION` (both repeatable, `30%` also
+  accepted) and `--global-max-exposure`. Enforced greedily during
+  sequential generation; impossible settings are rejected up front.
+- **Projection randomness** ([#5](https://github.com/sansbacon/multi-entry-optimizer/issues/5)):
+  `Config.randomness` and `Config.seed`; CLI `--randomness` and `--seed`.
+  Each solve maximizes projections multiplied by `1 + N(0, randomness)`;
+  output still reports the original projections.
+- **Output formats** ([#3](https://github.com/sansbacon/multi-entry-optimizer/issues/3)):
+  `write_lineups(..., output_format=)` and CLI `--format` with
+  `draftkings` and `fanduel` (bulk-upload layouts, IDs only), `readable`
+  (names, teams, totals), and `ids` (the 0.1.0 layout).
+- **Site salary import** ([#4](https://github.com/sansbacon/multi-entry-optimizer/issues/4)):
+  new `multi_entry_optimizer.salaries` module with `load_site_salaries`
+  (DraftKings `DKSalaries.csv`, FanDuel player list) and
+  `merge_projections` (match by ID, or by normalized name with optional
+  team); CLI `--salaries`, `--projections`, `--match-by` and
+  `--drop-unprojected`.
+- **Tooling** ([#10](https://github.com/sansbacon/multi-entry-optimizer/issues/10),
+  [#13](https://github.com/sansbacon/multi-entry-optimizer/issues/13)):
+  ruff and strict mypy in CI, `scripts/check_release.py` (version,
+  `__version__`, changelog and tag consistency, also run by the publish
+  workflow), and `RELEASING.md`.
+
+### Changed
+
+- **The CLI now writes the `--site` bulk-upload format by default**
+  (IDs only, no salary/projection columns). Pass `--format ids` for the
+  0.1.0 layout. The Python `write_lineups` default is unchanged (`ids`).
+- The CLI reports "lineups" instead of "optimal lineups" when
+  `--randomness` is used, since those lineups are optimal only for the
+  perturbed projections.
+- `ModelData.integrality` is now an `int8` array (was `float64`).
+
 ## [0.1.0] - 2026-11-29
 
 Initial release: a from-scratch Python port of

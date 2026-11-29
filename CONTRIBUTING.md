@@ -13,23 +13,31 @@ cd multi-entry-optimizer
 python -m pip install -e ".[dev]"
 ```
 
-## Running tests
+## Running tests and checks
 
 ```powershell
 python -m pytest tests\ -q
+ruff check src tests
+mypy
 ```
+
+CI runs all three; `mypy` checks `src/` in strict mode.
 
 All tests should pass. Please add focused tests for any behavior
 change (a few cases that would fail without the fix/feature, not
 exhaustive coverage of every input), preferably in the existing test
 file for the module you're touching
 (`tests/test_lineups.py`, `tests/test_evaluation.py`,
-`tests/test_moments.py`, or `tests/test_probability.py`).
+`tests/test_moments.py`, `tests/test_probability.py`,
+`tests/test_exposure_randomness.py`, `tests/test_output_formats.py`, or
+`tests/test_salaries.py`).
 
 ## Project layout
 
 - `src/multi_entry_optimizer/` -- the installable package
-  (`lineups.py`, `evaluation.py`, `probability.py`).
+  (`lineups.py`, `salaries.py`, `evaluation.py`, `probability.py`).
+- `scripts/check_release.py` -- version/changelog consistency check; see
+  `RELEASING.md`.
 - `tests/` -- pytest suite.
 - `examples/players.csv` -- fictional example data for the CLI/README.
 - `CHANGELOG.md` -- release history.
