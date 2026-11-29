@@ -16,6 +16,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,10 @@ SLOTS = ("QB", "RB1", "RB2", "WR1", "WR2", "WR3", "TE", "FLEX", "DST")
 
 @dataclass(frozen=True)
 class Player:
+    """One player on the slate: site player ID, name, position (QB, RB,
+    WR, TE, or DST), team, opponent, salary, and projected points, plus
+    optional kickoff time and projected ownership."""
+
     id: str
     name: str
     position: str
@@ -36,6 +41,12 @@ class Player:
     opponent: str
     salary: int
     projection: float
+    # Optional: kickoff time, used to put the latest-starting eligible
+    # player in FLEX (late-swap flexibility). None when unknown.
+    game_time: datetime | None = None
+    # Optional: projected ownership in percent (0-100), used only by
+    # Config.max_total_ownership and Config.ownership_penalty.
+    ownership: float | None = None
 
     @property
     def game(self) -> tuple[str, str]:
@@ -45,6 +56,8 @@ class Player:
 
 @dataclass(frozen=True)
 class Rules:
+    """A site's classic-contest roster rules (see `RULES`)."""
+
     salary_cap: int
     min_teams: int
     min_games: int
@@ -142,6 +155,9 @@ def validate_moments(players: Sequence[Player], moments: Moments) -> NDArray[np.
 
 @dataclass(frozen=True)
 class Config:
+    """Settings for `generate_lineups`. Every optional feature defaults to
+    off; see the comments on each group of fields and the user guide."""
+
     site: str = "draftkings"
     num_lineups: int = 1
     max_overlap: int = 7
@@ -183,6 +199,12 @@ class Config:
     # keeps generation fully deterministic; seed makes randomness reproducible.
     randomness: float = 0.0
     seed: int | None = None
+    # Projected-ownership controls (require Player.ownership for every
+    # player). max_total_ownership caps the sum of the nine players'
+    # ownership percentages in each lineup; ownership_penalty subtracts
+    # penalty * ownership from each player's projection in the objective.
+    max_total_ownership: float | None = None
+    ownership_penalty: float = 0.0
 
 
 def exposure_count(fraction: float, num_lineups: int, *, upper: bool) -> int:
@@ -236,7 +258,19 @@ class Lineup:
         return frozenset(p.id for p in self.players)
 
     def slot_players(self) -> tuple[Player, ...]:
+        """Players in SLOTS order (QB, RB1, RB2, WR1, WR2, WR3, TE, FLEX, DST).
+
+        The FLEX player comes from the position with one extra player. When
+        every candidate for FLEX has a game_time, the latest-starting one
+        takes FLEX, so the entry can still be swapped late; otherwise the
+        last candidate in input order does.
+        """
         groups = {pos: [p for p in self.players if p.position == pos] for pos in POSITIONS}
+        for pos, count in (("RB", 2), ("WR", 3), ("TE", 1)):
+            candidates = groups[pos]
+            if len(candidates) == count + 1 and all(p.game_time is not None for p in candidates):
+                # Stable sort: ties keep input order; the latest kickoff ends up last.
+                groups[pos] = sorted(candidates, key=lambda p: p.game_time or datetime.min)
         base: list[Player] = []
         for pos, count in (("QB", 1), ("RB", 2), ("WR", 3), ("TE", 1)):
             base.extend(groups[pos][:count])
@@ -248,12 +282,27 @@ class Lineup:
 
 
 class OptimizationError(RuntimeError):
-    """No complete, proven-optimal portfolio could be generated."""
+    """No complete, proven-optimal portfolio could be generated.
+
+    `partial_lineups` holds the lineups solved before the failure (possibly
+    empty), so a caller can choose to keep them; the CLI does that only
+    with --allow-partial.
+    """
+
+    def __init__(self, message: str, partial_lineups: Sequence[Lineup] = ()) -> None:
+        super().__init__(message)
+        self.partial_lineups: tuple[Lineup, ...] = tuple(partial_lineups)
 
 
 def validate_players(players: Sequence[Player]) -> None:
+    """Raise ValueError if the pool is empty or any player is malformed
+    (duplicate ID, unknown position, bad salary or projection, a team with
+    two different opponents, and so on)."""
     if not players:
         raise ValueError("Player pool is empty")
+    awareness = {p.game_time.tzinfo is not None for p in players if isinstance(p.game_time, datetime)}
+    if len(awareness) > 1:
+        raise ValueError("game_time values must all include a UTC offset or all omit it")
     seen: set[str] = set()
     opponents: dict[str, str] = {}
     for p in players:
@@ -271,13 +320,35 @@ def validate_players(players: Sequence[Player]) -> None:
             raise ValueError(f"Projection must be finite for {p.id}")
         if p.team == p.opponent:
             raise ValueError(f"Team cannot play itself: {p.id}")
+        if p.game_time is not None and not isinstance(p.game_time, datetime):
+            raise ValueError(f"game_time must be a datetime or None for {p.id}")
+        if p.ownership is not None and (isinstance(p.ownership, bool) or not math.isfinite(p.ownership)
+                                        or not 0 <= p.ownership <= 100):
+            raise ValueError(f"Ownership must be a percentage between 0 and 100 for {p.id}")
         for team, opponent in ((p.team, p.opponent), (p.opponent, p.team)):
             if team in opponents and opponents[team] != opponent:
                 raise ValueError(f"Inconsistent opponents for {team}; use a single slate")
             opponents[team] = opponent
 
 
+def parse_game_time(text: str) -> datetime | None:
+    """Parse an ISO 8601 kickoff time ("2026-09-13T13:00" or with an
+    offset); empty text means unknown."""
+    text = text.strip()
+    return datetime.fromisoformat(text) if text else None
+
+
+def parse_ownership(text: str) -> float | None:
+    """Parse projected ownership as a percentage ("12.5" or "12.5%");
+    empty text means unknown."""
+    text = text.strip().removesuffix("%").strip()
+    return float(text) if text else None
+
+
 def load_players(path: Path) -> tuple[Player, ...]:
+    """Load a player CSV. Required columns: id, name, position, team,
+    opponent, salary, projection. Optional: game_time (ISO 8601) and
+    ownership (percent). Other columns are ignored."""
     required = {"id", "name", "position", "team", "opponent", "salary", "projection"}
     players: list[Player] = []
     with path.open(newline="", encoding="utf-8-sig") as stream:
@@ -291,6 +362,8 @@ def load_players(path: Path) -> tuple[Player, ...]:
                     position=row["position"].strip().upper(),
                     team=row["team"].strip().upper(), opponent=row["opponent"].strip().upper(),
                     salary=int(row["salary"]), projection=float(row["projection"]),
+                    game_time=parse_game_time(row.get("game_time") or ""),
+                    ownership=parse_ownership(row.get("ownership") or ""),
                 ))
             except (ValueError, AttributeError) as exc:
                 raise ValueError(f"Invalid player CSV row {line}: {exc}") from exc
@@ -299,6 +372,8 @@ def load_players(path: Path) -> tuple[Player, ...]:
 
 
 def validate_config(players: Sequence[Player], config: Config) -> Rules:
+    """Raise ValueError if `config` is invalid for this player pool;
+    otherwise return the site's `Rules`."""
     if config.site not in RULES:
         raise ValueError(f"Unknown site: {config.site}")
     for name, value, lower, upper in (
@@ -365,6 +440,16 @@ def validate_config(players: Sequence[Player], config: Config) -> Rules:
         raise ValueError("randomness must be between 0 and 1")
     if config.seed is not None and (isinstance(config.seed, bool) or not isinstance(config.seed, int)):
         raise ValueError("seed must be an integer or None")
+    if config.max_total_ownership is not None and (
+            not math.isfinite(config.max_total_ownership) or config.max_total_ownership <= 0):
+        raise ValueError("max_total_ownership must be a positive percentage total")
+    if not math.isfinite(config.ownership_penalty) or config.ownership_penalty < 0:
+        raise ValueError("ownership_penalty must be finite and non-negative")
+    if config.max_total_ownership is not None or config.ownership_penalty:
+        missing = [p.id for p in players if p.ownership is None]
+        if missing:
+            shown = ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
+            raise ValueError(f"Ownership controls need ownership for every player; missing: {shown}")
     return RULES[config.site]
 
 
@@ -463,7 +548,21 @@ def dst_conflict_rows(
     return rows
 
 
+def objective_values(players: Sequence[Player], config: Config,
+                     projections: NDArray[np.float64] | None = None) -> NDArray[np.float64]:
+    """Per-player objective coefficients (to maximize): projection minus
+    ownership_penalty * ownership. `projections` overrides the players'
+    own projections (used for randomized solves)."""
+    values = (np.array([p.projection for p in players], dtype=np.float64)
+              if projections is None else projections.copy())
+    if config.ownership_penalty:
+        values -= config.ownership_penalty * np.array([p.ownership or 0.0 for p in players], dtype=np.float64)
+    return values
+
+
 def build_model(players: Sequence[Player], config: Config) -> ModelData:
+    """Build the MILP for the first lineup (variables, bounds, and rows).
+    `generate_lineups` adds overlap and covariance cuts as it goes."""
     validate_players(players)
     rules = validate_config(players, config)
     n = len(players)
@@ -497,7 +596,10 @@ def build_model(players: Sequence[Player], config: Config) -> ModelData:
     for z in z_index.values():
         integrality[z] = 0  # continuous; linked exactly to binary x[j]*x[k] below
     data = ModelData(np.zeros(size), np.zeros(size), np.ones(size), integrality, [], [], [], sigma=sigma)
-    data.costs[:n] = [-p.projection for p in players]
+    data.costs[:n] = -objective_values(players, config)
+    if config.max_total_ownership is not None:
+        data.add({i: float(p.ownership or 0.0) for i, p in enumerate(players)},
+                 -math.inf, config.max_total_ownership)
     for i, p in enumerate(players):
         if p.id in config.locks:
             data.lower[i] = 1
@@ -616,7 +718,7 @@ def generate_lineups(players: Sequence[Player], config: Config = Config()) -> tu
     num_lineups = config.num_lineups
     base_lower = data.lower[:n].copy()
     base_upper = data.upper[:n].copy()
-    base_costs = data.costs[:n].copy()
+    base_projections = np.array([p.projection for p in players], dtype=np.float64)
     max_counts = [max_exposure_count(p.id, config) for p in players]
     min_counts = [exposure_count(config.min_exposure.get(p.id, 0.0), num_lineups, upper=False)
                   for p in players]
@@ -633,7 +735,8 @@ def generate_lineups(players: Sequence[Player], config: Config = Config()) -> tu
             elif min_counts[i] - counts[i] >= remaining:
                 data.lower[i] = 1
         if rng is not None:
-            data.costs[:n] = base_costs * (1.0 + rng.normal(0.0, config.randomness, n))
+            noisy = base_projections * (1.0 + rng.normal(0.0, config.randomness, n))
+            data.costs[:n] = -objective_values(players, config, noisy)
         starts, indices, values = data.sparse_rows()
         matrix: csr_matrix = csr_matrix((values, indices, starts), shape=(len(data.rows), len(data.costs)))
         result = milp(
@@ -645,13 +748,14 @@ def generate_lineups(players: Sequence[Player], config: Config = Config()) -> tu
         if result.status != 0 or result.x is None:
             raise OptimizationError(
                 f"Lineup {number}/{num_lineups}: {result.message}. "
-                f"Only {len(lineups)} lineups solved; no partial output written. "
+                f"Only {len(lineups)} lineups solved. "
                 "Relax constraints or exposure limits, request fewer lineups, "
-                "or increase the time limit."
+                "or increase the time limit.",
+                lineups,
             )
         selected = [i for i in range(n) if result.x[i] > 0.5]
         if len(selected) != 9:
-            raise OptimizationError("Solver returned an invalid roster size")
+            raise OptimizationError("Solver returned an invalid roster size", lineups)
         lineup = Lineup(tuple(players[i] for i in selected))
         lineup.slot_players()
         lineups.append(lineup)
@@ -782,6 +886,9 @@ def _parse_exposure(text: str) -> tuple[str, float]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Command-line entry point. Returns the process exit code: 0 on
+    success, 1 on error, 2 when --allow-partial wrote an incomplete
+    portfolio."""
     parser = argparse.ArgumentParser(
         description="Generate a multi-entry portfolio of NFL classic DFS lineups "
                     "(DraftKings or FanDuel) with an open-source MILP solver.",
@@ -831,7 +938,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--lock", action="append", default=[])
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--time-limit", type=float, default=60)
+    parser.add_argument("--allow-partial", action="store_true",
+                        help="If a later lineup fails, write the lineups solved so far and exit with code 2")
+    ownership = parser.add_argument_group("ownership (needs an ownership column)")
+    ownership.add_argument("--max-total-ownership", type=float, default=None, metavar="PERCENT",
+                           help="Cap on the sum of the nine players' ownership in each lineup")
+    ownership.add_argument("--ownership-penalty", type=float, default=0.0, metavar="POINTS",
+                           help="Points subtracted per ownership percentage point in the objective")
+    moments = parser.add_argument_group("moments and diagnostics (needs --moments)")
+    moments.add_argument("--moments", type=Path, default=None, help="Moments JSON file (variance/covariance)")
+    moments.add_argument("--variance-floor", type=float, default=None)
+    moments.add_argument("--covariance-cap", type=float, default=None)
+    moments.add_argument("--correlation-ceiling", type=float, default=None)
+    moments.add_argument("--diagnostics", type=float, default=None, metavar="THRESHOLD",
+                         help="Print success-probability diagnostics for this score threshold")
+    moments.add_argument("--simulations", type=int, default=20_000,
+                         help="Monte Carlo draws for --diagnostics (default 20000)")
     args = parser.parse_args(argv)
+    uses_moments = (args.variance_floor, args.covariance_cap, args.correlation_ceiling, args.diagnostics)
+    if args.moments is None and any(value is not None for value in uses_moments):
+        parser.error("--variance-floor, --covariance-cap, --correlation-ceiling and --diagnostics "
+                     "require --moments")
+    if args.simulations <= 0:
+        parser.error("--simulations must be positive")
     projections_path: Path | None = args.projections
     if args.salaries is not None:
         if projections_path is None:
@@ -865,6 +994,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_exposure=dict(args.max_exposure), min_exposure=dict(args.min_exposure),
         global_max_exposure=args.global_max_exposure,
         randomness=args.randomness, seed=args.seed,
+        max_total_ownership=args.max_total_ownership, ownership_penalty=args.ownership_penalty,
+        variance_floor=args.variance_floor, covariance_cap=args.covariance_cap,
+        correlation_ceiling=args.correlation_ceiling,
     )
     if args.strategy is not None:
         config = apply_strategy(config, args.strategy)
@@ -891,14 +1023,52 @@ def main(argv: Sequence[str] | None = None) -> int:
             players = merged.players
         else:
             players = load_players(args.paths[0])
-        lineups = generate_lineups(players, config)
+        if args.moments is not None:
+            from .moments_io import load_moments
+
+            config = replace(config, moments=load_moments(args.moments))
+        status = 0
+        try:
+            lineups = generate_lineups(players, config)
+        except OptimizationError as exc:
+            if not (args.allow_partial and exc.partial_lineups):
+                hint = "" if args.allow_partial else " No output written (--allow-partial keeps solved lineups)."
+                print(f"Error: {exc}{hint}", file=sys.stderr)
+                return 1
+            print(f"Warning: {exc} Writing the {len(exc.partial_lineups)} lineups solved so far.",
+                  file=sys.stderr)
+            lineups = exc.partial_lineups
+            status = 2
         write_lineups(output, lineups, args.output_format or args.site)
+        kind = "lineups" if config.randomness else "optimal lineups"
+        print(f"Wrote {len(lineups)} {kind} to {output}")
+        if args.diagnostics is not None:
+            assert config.moments is not None  # checked when parsing arguments
+            print(format_diagnostics(lineups, config.moments, args.diagnostics, args.simulations,
+                                     args.seed or 0))
     except (OSError, ValueError, OptimizationError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    kind = "lineups" if config.randomness else "optimal lineups"
-    print(f"Wrote {len(lineups)} {kind} to {output}")
-    return 0
+    return status
+
+
+def format_diagnostics(lineups: Sequence[Lineup], moments: Moments, threshold: float,
+                       simulations: int, seed: int) -> str:
+    """Human-readable success-probability summary for the CLI."""
+    from .probability import compute_success_diagnostics
+
+    d = compute_success_diagnostics(lineups, moments, threshold, simulations, seed)
+    best = max(range(len(lineups)), key=lambda i: d.marginal_probabilities[i])
+    per_lineup = ", ".join(f"{p:.3f}" for p in d.marginal_probabilities)
+    return "\n".join((
+        f"Success diagnostics (threshold {threshold:g} points, {simulations} simulations, seed {seed}):",
+        f"  P(at least one lineup reaches the threshold): {d.simulated_u:.3f} "
+        f"± {d.simulated_u_standard_error:.3f} (Monte Carlo)",
+        f"  U2 surrogate: {d.u2:.3f} (inclusion-exclusion approximation, not a calibrated probability)",
+        f"  Best single lineup: {d.marginal_probabilities[best]:.3f} (lineup {best + 1})",
+        f"  Per lineup (Gaussian): {per_lineup}",
+        "  These come from the supplied moments, not real contest results.",
+    ))
 
 
 if __name__ == "__main__":

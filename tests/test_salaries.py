@@ -5,6 +5,8 @@ column layout; they are not real site exports.
 """
 
 import csv
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -99,7 +101,7 @@ def test_bad_game_info(tmp_path):
 
 def test_merge_by_id_round_trips_the_pool(dk_file, projections_by_id, pool):
     result = merge_projections(load_site_salaries(dk_file, "draftkings"), projections_by_id)
-    assert set(result.players) == set(pool)
+    assert without_kickoff(result.players) == set(pool)
     assert result.dropped == () and result.unused == ()
 
 
@@ -145,7 +147,7 @@ def test_merge_by_name_with_team_and_dst_by_team(tmp_path, dk_file, pool):
             rows.append([p.name.upper() + " Jr.", p.team, p.position, p.projection])
     proj = write_csv(tmp_path / "p.csv", ["name", "team", "position", "projection"], rows)
     result = merge_projections(load_site_salaries(dk_file, "draftkings"), proj, key="name")
-    assert set(result.players) == set(pool)
+    assert without_kickoff(result.players) == set(pool)
 
 
 def test_ambiguous_name_without_team(tmp_path):
@@ -175,3 +177,24 @@ def test_cli_argument_combinations(tmp_path, dk_file, projections_by_id):
                  [output]):
         with pytest.raises(SystemExit):
             main(argv)
+
+
+def without_kickoff(players):
+    return {replace(p, game_time=None) for p in players}
+
+
+def test_draftkings_kickoff_times_are_read(dk_file):
+    players = load_site_salaries(dk_file, "draftkings")
+    assert {p.game_time for p in players} == {datetime(2026, 9, 13, 13, 0)}
+
+
+def test_ownership_and_game_time_columns_are_merged(tmp_path, fd_file, pool):
+    rows = [[f"9999-{p.id}", p.projection, f"{i % 30}%", "2026-09-13T16:25" if p.team in "CD" else ""]
+            for i, p in enumerate(pool)]
+    proj = write_csv(tmp_path / "p.csv", ["id", "projection", "ownership", "game_time"], rows)
+    result = merge_projections(load_site_salaries(fd_file, "fanduel"), proj)
+    by_id = {p.id: p for p in result.players}
+    assert by_id["9999-A_QB"].ownership == 0.0
+    assert by_id["9999-A_QB"].game_time is None
+    assert by_id["9999-C_QB"].game_time == datetime(2026, 9, 13, 16, 25)
+    assert sorted({p.ownership for p in result.players}) == sorted({float(i % 30) for i in range(len(pool))})

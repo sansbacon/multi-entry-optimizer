@@ -44,6 +44,7 @@ from .lineups import (
     validate_players,
     write_lineups,
 )
+from .moments_io import load_moments, save_moments
 from .salaries import MergeResult, load_site_salaries, merge_projections
 
 __all__ = [
@@ -67,15 +68,17 @@ __all__ = [
     "generate_lineups",
     "lineup_covariance",
     "lineup_variance",
+    "load_moments",
     "load_players",
     "load_site_salaries",
     "main",
     "merge_projections",
     "realized_correlation",
+    "save_moments",
     "validate_config",
     "validate_moments",
     "validate_players",
     "write_lineups",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

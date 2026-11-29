@@ -27,9 +27,10 @@ import csv
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
-from .lineups import Player, validate_players
+from .lineups import Player, parse_game_time, parse_ownership, validate_players
 
 SITE_COLUMNS: dict[str, frozenset[str]] = {
     "draftkings": frozenset({"Position", "Name", "ID", "Salary", "Game Info", "TeamAbbrev"}),
@@ -37,6 +38,7 @@ SITE_COLUMNS: dict[str, frozenset[str]] = {
 }
 POSITION_ALIASES = {"D": "DST", "DEF": "DST", "DST": "DST"}
 _GAME_INFO = re.compile(r"^\s*([A-Za-z0-9]+)@([A-Za-z0-9]+)\b")
+_GAME_INFO_TIME = re.compile(r"(\d{2}/\d{2}/\d{4}) (\d{1,2}:\d{2}[AP]M)")
 _NAME_SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv", "v"})
 
 
@@ -64,6 +66,15 @@ def _position(raw: str) -> str:
 
 def _salary(raw: str) -> int:
     return int(raw.strip().replace("$", "").replace(",", ""))
+
+
+def _kickoff_from_game_info(game_info: str) -> datetime | None:
+    """Kickoff from DraftKings Game Info ("BUF@NYJ 09/10/2023 01:00PM ET"),
+    as a naive datetime in the site's listed time zone; None if absent."""
+    match = _GAME_INFO_TIME.search(game_info)
+    if match is None:
+        return None
+    return datetime.strptime(f"{match.group(1)} {match.group(2)}", "%m/%d/%Y %I:%M%p")
 
 
 def _opponent_from_game_info(team: str, game_info: str) -> str:
@@ -111,6 +122,7 @@ def load_site_salaries(path: Path, site: str) -> tuple[Player, ...]:
                     id=row["ID"], name=row["Name"], position=position, team=team,
                     opponent=_opponent_from_game_info(team, row["Game Info"]),
                     salary=_salary(row["Salary"]), projection=0.0,
+                    game_time=_kickoff_from_game_info(row["Game Info"]),
                 ))
             else:
                 name = row.get("Nickname") or f"{row.get('First Name', '')} {row.get('Last Name', '')}".strip()
@@ -151,6 +163,10 @@ def merge_projections(
 
     Players with no projection raise ValueError unless drop_unprojected is
     True, in which case they are removed and listed in `MergeResult.dropped`.
+
+    Optional columns: ``ownership`` (percent) fills `Player.ownership`, and
+    ``game_time`` (ISO 8601) fills or replaces `Player.game_time`, e.g. for
+    FanDuel files, which carry no kickoff times. Empty cells are skipped.
     """
     if key not in ("id", "name"):
         raise ValueError("key must be 'id' or 'name'")
@@ -176,13 +192,19 @@ def merge_projections(
             index.setdefault(k, []).append(i)
 
     projections: dict[int, float] = {}
+    extras: dict[int, dict[str, object]] = {}
     unused: list[int] = []
     seen: dict[tuple[str, ...], int] = {}
     for line, row in enumerate(rows, 2):
         try:
             value = float(row["projection"])
+            extra: dict[str, object] = {}
+            if row.get("ownership"):
+                extra["ownership"] = parse_ownership(row["ownership"])
+            if row.get("game_time"):
+                extra["game_time"] = parse_game_time(row["game_time"])
         except ValueError as exc:
-            raise ValueError(f"Invalid projection on row {line}: {exc}") from exc
+            raise ValueError(f"Invalid projection row {line}: {exc}") from exc
         if key == "id":
             row_key: tuple[str, ...] = ("id", row["id"])
         elif use_team and _position(row.get("position", "")) == "DST":
@@ -201,12 +223,14 @@ def merge_projections(
             raise ValueError(f"Projection row {line} matches several players ({names}); "
                              "add a team column or match by id")
         projections[matches[0]] = value
+        extras[matches[0]] = extra
 
     missing = [p.id for i, p in enumerate(players) if i not in projections]
     if missing and not drop_unprojected:
         shown = ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else "")
         raise ValueError(f"{len(missing)} players have no projection ({shown}). Add projections "
                          "or pass drop_unprojected=True (--drop-unprojected) to leave them out.")
-    merged = tuple(replace(p, projection=projections[i]) for i, p in enumerate(players) if i in projections)
+    merged = tuple(replace(p, projection=projections[i], **extras[i])  # type: ignore[arg-type]
+                   for i, p in enumerate(players) if i in projections)
     validate_players(merged)
     return MergeResult(merged, tuple(missing), tuple(unused))
