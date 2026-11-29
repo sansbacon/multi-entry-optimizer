@@ -37,6 +37,14 @@ python -m pip install -e .
 multi-entry-optimizer examples\players.csv lineups.csv --lineups 20 --max-overlap 7
 ```
 
+The output is a DraftKings bulk-upload CSV (use `--site fanduel` for
+FanDuel, or `--format readable` to see names). With a site's own salary
+download and a projections file instead of a prepared player CSV:
+
+```powershell
+multi-entry-optimizer --salaries DKSalaries.csv --projections projections.csv --drop-unprojected lineups.csv --lineups 20
+```
+
 Or from Python:
 
 ```python
@@ -54,6 +62,11 @@ write_lineups(Path("lineups.csv"), lineups)
   projection-maximizing MILP with DraftKings/FanDuel classic-contest
   rules, overlap control, locks/excludes, QB stacking, bring-back, and
   DST-vs-offense avoidance.
+- **Portfolio controls**: per-player and global exposure limits, and
+  seeded projection randomness for diversity. See
+  [Exposure, randomness, and output formats](#exposure-randomness-and-output-formats).
+- **Site files in and out**: read DraftKings/FanDuel salary downloads
+  joined with your projections, and write each site's bulk-upload CSV.
 - **Strategic and stacking options** (opt-in): team-concentration bounds,
   a secondary same-team stack from a different game, and FLEX-position
   restriction. See [Strategic and stacking options](#strategic-and-stacking-options).
@@ -101,6 +114,26 @@ does not fetch projections, injuries, start times, or salary feeds.
 [`examples/players.csv`](https://github.com/sansbacon/multi-entry-optimizer/blob/main/examples/players.csv) is entirely fictional and
 illustrates the schema.
 
+### Site salary files instead
+
+`--salaries FILE --projections FILE` builds the player pool from the
+site's own player-list download (DraftKings `DKSalaries.csv` or the
+FanDuel player list, matching `--site`) plus a projections CSV:
+
+- `--match-by id` (default): the projections CSV needs `id` and
+  `projection` columns, with the site's player IDs.
+- `--match-by name`: it needs `name` and `projection`. Names are compared
+  ignoring case, punctuation, and Jr./Sr./II/III suffixes. Add a `team`
+  column to tell apart players who share a name; rows with
+  `position` DST (or D/DEF) are matched to the defense by team alone.
+- Salary-file players without a projection are an error unless you pass
+  `--drop-unprojected`, which leaves them out. Projection rows that match
+  nobody (players not on this slate) are counted in a note.
+- Kickers and other unsupported positions in the salary file are skipped.
+
+From Python: `merge_projections(load_site_salaries(path, "draftkings"),
+projections_path, key="id", drop_unprojected=True).players`.
+
 ## NFL classic presets
 
 Both presets use **QB, RB, RB, WR, WR, WR, TE, FLEX, DST**.
@@ -128,6 +161,9 @@ multi-entry-optimizer examples\players.csv lineups.csv --lineups 20 --stack 2 --
 
 # FanDuel with per-lineup lock/exclude controls and a minimum spend.
 multi-entry-optimizer examples\players.csv lineups.csv --site fanduel --lineups 5 --lock A_QB --exclude B_DST --min-salary 45000
+
+# 20 lineups, no player in more than half, A_QB in at most 25%, with seeded randomness.
+multi-entry-optimizer examples\players.csv lineups.csv --lineups 20 --global-max-exposure 0.5 --max-exposure A_QB=25% --randomness 0.1 --seed 7
 ```
 
 `python -m multi_entry_optimizer` also works, without adding the scripts
@@ -147,6 +183,46 @@ Options:
 - `--lock`, `--exclude`: repeat for multiple exact input IDs. Locks apply
   to every lineup and can make restrictive overlap settings infeasible.
 - `--time-limit`: positive seconds **per lineup**, default 60.
+- `--format`: `draftkings`, `fanduel`, `readable`, or `ids`; defaults to
+  the `--site` bulk-upload format.
+- `--max-exposure ID=FRACTION`, `--min-exposure ID=FRACTION` (repeatable),
+  `--global-max-exposure FRACTION`, `--randomness`, `--seed`: see
+  [Exposure, randomness, and output formats](#exposure-randomness-and-output-formats).
+- `--salaries`, `--projections`, `--match-by`, `--drop-unprojected`: see
+  [Site salary files instead](#site-salary-files-instead).
+
+### Exposure, randomness, and output formats
+
+**Exposure** is the share of lineups a player appears in. Fractions are
+of `--lineups`: with 20 lineups, `0.3` (or `30%`) allows at most 6
+(rounded down) for a maximum and requires at least 6 (rounded up) for a
+minimum. A player's own `--max-exposure` replaces `--global-max-exposure`.
+Limits are applied greedily as lineups are built: a player is left out
+once they reach their maximum, and forced into every remaining lineup when
+that is the only way to reach their minimum. Settings that cannot work
+(a minimum above the maximum, a locked player with a maximum below 1) are
+rejected up front; combinations that only fail partway through raise an
+error naming the lineup, and nothing is written. Python:
+`Config(max_exposure={"id": 0.3}, min_exposure={...}, global_max_exposure=0.5)`.
+
+**Randomness** multiplies every projection by `1 + N(0, randomness)`
+before each lineup is solved, so the portfolio spreads beyond the very top
+projections without loosening `--max-overlap`. `0.05`–`0.15` is a typical
+range. Use `--seed` for reproducible output. The written projections are
+the originals, and these lineups are optimal only for the perturbed
+projections. Python: `Config(randomness=0.1, seed=7)`.
+
+**Output formats** (`--format`, or `write_lineups(path, lineups, output_format)`):
+
+| Format | Columns |
+| --- | --- |
+| `draftkings` | `QB,RB,RB,WR,WR,WR,TE,FLEX,DST`: player IDs only (bulk upload) |
+| `fanduel` | `QB,RB,RB,WR,WR,WR,TE,FLEX,DEF`: player IDs only (bulk upload) |
+| `readable` | lineup number, `Name (TEAM)` per slot, salary, projection |
+| `ids` | player IDs per slot, salary, projection (the 0.1.0 layout; Python default) |
+
+The upload formats follow the sites' classic NFL templates; check them
+against the current template on the site before a large upload.
 
 ### Strategic and stacking options
 
@@ -220,7 +296,7 @@ from multi_entry_optimizer import Config, apply_strategy, generate_lineups, load
 players = load_players(Path("examples") / "players.csv")
 config = apply_strategy(Config(num_lineups=20, max_overlap=7), "secondary-stack")
 lineups = generate_lineups(players, config)
-write_lineups(Path("lineups.csv"), lineups)
+write_lineups(Path("lineups.csv"), lineups, "draftkings")
 ```
 
 ### Moment-aware constraints (optional, Python API only)
@@ -374,10 +450,10 @@ for tournament payout. QB stacks, the secondary stack, and strategic team
 concentration are correlation/diversification heuristics, not a full
 covariance model, unless `Moments` is explicitly supplied (see above).
 Maximizing projections does not by itself maximize tournament win
-probability or expected payout. Ownership, exposure percentages, contest
-simulation, and payout structures beyond `multi_entry_optimizer.evaluation`
-are not modeled. Overlap controls lineup similarity but does not impose
-portfolio exposure limits.
+probability or expected payout. Ownership, contest simulation, and payout
+structures beyond `multi_entry_optimizer.evaluation` are not modeled.
+Exposure limits are enforced greedily, lineup by lineup, rather than
+optimized across the whole portfolio at once.
 
 ## Solver choice and performance
 
@@ -402,6 +478,8 @@ Benchmark on representative real slates before changing backends.
 ```powershell
 python -m pip install -e ".[dev]"
 python -m pytest tests\ -q
+ruff check src tests
+mypy
 ```
 
 See [CONTRIBUTING.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/CONTRIBUTING.md) for the full development workflow

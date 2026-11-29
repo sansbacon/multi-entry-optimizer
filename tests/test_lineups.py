@@ -7,8 +7,17 @@ from pathlib import Path
 import pytest
 
 from multi_entry_optimizer import (
-    Config, Lineup, OptimizationError, Player, RULES, STRATEGIES, SLOTS,
-    apply_strategy, generate_lineups, load_players, main, validate_players,
+    RULES,
+    SLOTS,
+    STRATEGIES,
+    Config,
+    Lineup,
+    OptimizationError,
+    apply_strategy,
+    generate_lineups,
+    load_players,
+    main,
+    validate_players,
     write_lineups,
 )
 
@@ -88,7 +97,7 @@ def test_portfolios(pool, site, stack, bring_back):
         assert slots[7].position in ("RB", "WR", "TE") and slots[8].position == "DST"
     for a, b in itertools.combinations(lineups, 2):
         assert len(a.ids & b.ids) <= 6
-    assert all(a.projection >= b.projection - 1e-6 for a, b in zip(lineups, lineups[1:]))
+    assert all(a.projection >= b.projection - 1e-6 for a, b in zip(lineups, lineups[1:], strict=False))
 
 
 @pytest.mark.parametrize("stack,bring_back", [(0, False), (1, False), (2, True)])
@@ -399,7 +408,7 @@ def test_csv_and_cli(pool, tmp_path):
     source = Path(__file__).resolve().parents[1] / "examples" / "players.csv"
     output = tmp_path / "lineups.csv"
     assert main([str(source), str(output), "--lineups", "3", "--stack", "2",
-                 "--bring-back"]) == 0
+                 "--bring-back", "--format", "ids"]) == 0
     with output.open(newline="") as stream:
         rows = list(csv.reader(stream))
     assert rows[0] == [*SLOTS, "salary", "projection"]

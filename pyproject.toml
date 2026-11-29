@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multi-entry-optimizer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Open-source mixed-integer NFL DFS lineup generation"
 readme = "README.md"
 license = "MIT"
@@ -36,7 +36,12 @@ classifiers = [
 dependencies = ["scipy>=1.11,<2", "numpy>=1.24,<3"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10"]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.17,<0.18",
+    "mypy>=2.4,<3",
+    "scipy-stubs>=1.18; python_version >= '3.12'",  # stubs track SciPy, which needs 3.12+; mypy runs on 3.12
+]
 
 [project.urls]
 Homepage = "https://github.com/sansbacon/multi-entry-optimizer"
@@ -52,3 +57,25 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "RUF001",  # ambiguous unicode characters in strings (intentional math symbols)
+    "RUF002",
+    "RUF003",
+    "E731",    # small named lambdas are used deliberately as key functions
+    "SIM108",  # explicit if/else is clearer than long ternaries
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B017", "E741", "RUF005", "RUF007", "SIM103"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]

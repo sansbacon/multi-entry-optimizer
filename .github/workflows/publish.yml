@@ -23,6 +23,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check tag, version, and changelog agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python scripts/check_release.py --tag "$TAG"
+
       - name: Install build tooling
         run: python -m pip install build
 

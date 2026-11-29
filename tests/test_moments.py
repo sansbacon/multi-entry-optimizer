@@ -9,7 +9,6 @@ performance.
 """
 
 import itertools
-import math
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -18,11 +17,19 @@ import numpy as np
 import pytest
 
 from multi_entry_optimizer import (
-    Config, Lineup, Moments, OptimizationError, Player, build_model,
-    generate_lineups, lineup_covariance, lineup_variance, load_players,
-    realized_correlation, validate_moments,
+    Config,
+    Lineup,
+    Moments,
+    OptimizationError,
+    Player,
+    build_model,
+    generate_lineups,
+    lineup_covariance,
+    lineup_variance,
+    load_players,
+    realized_correlation,
+    validate_moments,
 )
-
 
 # ---------------------------------------------------------------------------
 # Factor-model fixture: reuses the Phase 1 13-player exhaustive subset, with
@@ -153,7 +160,7 @@ def test_validate_moments_rejects_ambiguous_key_ordering(small_pool, moments):
     covariance = dict(moments.covariance)
     covariance[("B_WR1", "A_QB")] = -0.4
     bad = replace(moments, covariance=covariance)
-    with pytest.raises(ValueError, match="sorted .lesser, greater. ID pair"):
+    with pytest.raises(ValueError, match=r"sorted .lesser, greater. ID pair"):
         validate_moments(small_pool, bad)
 
 

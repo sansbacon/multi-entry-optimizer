@@ -14,15 +14,14 @@ import math
 import os
 import sys
 import tempfile
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import csr_matrix
-
 
 POSITIONS = ("QB", "RB", "WR", "TE", "DST")
 SLOTS = ("QB", "RB1", "RB2", "WR1", "WR2", "WR3", "TE", "FLEX", "DST")
@@ -103,7 +102,7 @@ def validate_moments(players: Sequence[Player], moments: Moments) -> NDArray[np.
     missing = sorted({p.id for p in players} - set(moment_index))
     if missing:
         raise ValueError(f"Moments dataset is missing a variance entry for player IDs: {missing}")
-    for pid, variance in zip(moments.player_ids, moments.variance):
+    for pid, variance in zip(moments.player_ids, moments.variance, strict=True):
         if not math.isfinite(variance):
             raise ValueError(f"Non-finite variance for player ID {pid!r}")
         if variance < 0:
@@ -131,12 +130,12 @@ def validate_moments(players: Sequence[Player], moments: Moments) -> NDArray[np.
             i, j = local_index[a], local_index[b]
             sigma[i, j] = value
             sigma[j, i] = value
-    eigenvalues = np.linalg.eigvalsh(sigma)
-    if eigenvalues.min() < -moments.psd_tolerance:
+    min_eigenvalue = float(np.min(np.linalg.eigvalsh(sigma)))
+    if min_eigenvalue < -moments.psd_tolerance:
         raise ValueError(
             f"Covariance submatrix for the supplied player pool is not positive "
             f"semidefinite within tolerance {moments.psd_tolerance}: "
-            f"minimum eigenvalue {eigenvalues.min():.6g}"
+            f"minimum eigenvalue {min_eigenvalue:.6g}"
         )
     return sigma
 
@@ -172,6 +171,25 @@ class Config:
     variance_floor: float | None = None
     covariance_cap: float | None = None
     correlation_ceiling: float | None = None
+    # Portfolio exposure limits, as fractions of num_lineups. A player may
+    # appear in at most floor(max * num_lineups) lineups and at least
+    # ceil(min * num_lineups). Per-player max_exposure entries override
+    # global_max_exposure. Empty mappings / None disable each limit.
+    max_exposure: Mapping[str, float] = field(default_factory=dict)
+    min_exposure: Mapping[str, float] = field(default_factory=dict)
+    global_max_exposure: float | None = None
+    # Projection randomness for portfolio diversity: before each solve, each
+    # projection is multiplied by (1 + N(0, randomness)). 0 disables it and
+    # keeps generation fully deterministic; seed makes randomness reproducible.
+    randomness: float = 0.0
+    seed: int | None = None
+
+
+def exposure_count(fraction: float, num_lineups: int, *, upper: bool) -> int:
+    """Convert an exposure fraction to a lineup count: floor for a maximum,
+    ceil for a minimum (with a small tolerance so 0.3 * 10 is exactly 3)."""
+    scaled = fraction * num_lineups
+    return math.floor(scaled + 1e-9) if upper else math.ceil(scaled - 1e-9)
 
 
 # Named Phase 1 strategy presets. Each maps to the stacking-related Config
@@ -197,7 +215,8 @@ def apply_strategy(config: Config, name: str) -> Config:
     """Return config with a named Phase 1 strategy's stacking fields applied."""
     if name not in STRATEGIES:
         raise ValueError(f"Unknown strategy: {name}. Choices: {sorted(STRATEGIES)}")
-    return replace(config, **STRATEGIES[name])
+    # STRATEGIES values are heterogeneous Config field values by design.
+    return replace(config, **STRATEGIES[name])  # type: ignore[arg-type]
 
 
 @dataclass(frozen=True)
@@ -301,12 +320,12 @@ def validate_config(players: Sequence[Player], config: Config) -> Rules:
     if set(config.locks) & set(config.excludes):
         raise ValueError("A player cannot be both locked and excluded")
     teams_count = len({p.team for p in players})
-    for name, value, lower in (("strategic_min_teams", config.strategic_min_teams, 0),
-                               ("strategic_max_teams", config.strategic_max_teams, 1)):
-        if value is None:
+    for setting, bound, minimum in (("strategic_min_teams", config.strategic_min_teams, 0),
+                                    ("strategic_max_teams", config.strategic_max_teams, 1)):
+        if bound is None:
             continue
-        if isinstance(value, bool) or not isinstance(value, int) or not lower <= value <= teams_count:
-            raise ValueError(f"{name} must be an integer between {lower} and {teams_count} "
+        if isinstance(bound, bool) or not isinstance(bound, int) or not minimum <= bound <= teams_count:
+            raise ValueError(f"{setting} must be an integer between {minimum} and {teams_count} "
                              f"(the number of teams in the pool), or None")
     if (config.strategic_min_teams is not None and config.strategic_max_teams is not None
             and config.strategic_min_teams > config.strategic_max_teams):
@@ -317,11 +336,11 @@ def validate_config(players: Sequence[Player], config: Config) -> Rules:
             or not 0 <= config.secondary_stack <= 2):
         raise ValueError("secondary_stack must be an integer between 0 and 2")
     skill_positions = {"RB", "WR", "TE"}
-    for name, value in (("secondary_stack_positions", config.secondary_stack_positions),
-                        ("flex_positions", config.flex_positions)):
-        values = set(value)
+    for setting, positions in (("secondary_stack_positions", config.secondary_stack_positions),
+                               ("flex_positions", config.flex_positions)):
+        values = set(positions)
         if not values or not values <= skill_positions:
-            raise ValueError(f"{name} must be a non-empty subset of RB, WR, TE")
+            raise ValueError(f"{setting} must be a non-empty subset of RB, WR, TE")
     if config.variance_floor is not None:
         if config.moments is None:
             raise ValueError("variance_floor requires moments to be set")
@@ -341,7 +360,52 @@ def validate_config(players: Sequence[Player], config: Config) -> Rules:
             raise ValueError("correlation_ceiling must be between 0 and 1")
     if config.covariance_cap is not None and config.correlation_ceiling is not None:
         raise ValueError("Set at most one of covariance_cap or correlation_ceiling")
+    validate_exposure(players, config)
+    if not math.isfinite(config.randomness) or not 0 <= config.randomness <= 1:
+        raise ValueError("randomness must be between 0 and 1")
+    if config.seed is not None and (isinstance(config.seed, bool) or not isinstance(config.seed, int)):
+        raise ValueError("seed must be an integer or None")
     return RULES[config.site]
+
+
+def validate_exposure(players: Sequence[Player], config: Config) -> None:
+    """Reject exposure settings that are malformed or provably infeasible."""
+    ids = {p.id for p in players}
+    for name, mapping in (("max_exposure", config.max_exposure), ("min_exposure", config.min_exposure)):
+        unknown = set(mapping) - ids
+        if unknown:
+            raise ValueError(f"Unknown {name} IDs: {sorted(unknown)}")
+        for pid, fraction in mapping.items():
+            if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) \
+                    or not math.isfinite(fraction) or not 0 <= fraction <= 1:
+                raise ValueError(f"{name} for {pid!r} must be between 0 and 1")
+    if config.global_max_exposure is not None and (
+            not math.isfinite(config.global_max_exposure) or not 0 < config.global_max_exposure <= 1):
+        raise ValueError("global_max_exposure must be greater than 0 and at most 1")
+    n = config.num_lineups
+    total_minimum = 0
+    for pid, minimum in config.min_exposure.items():
+        min_count = exposure_count(minimum, n, upper=False)
+        max_count = max_exposure_count(pid, config)
+        if min_count > max_count:
+            raise ValueError(f"min_exposure for {pid!r} exceeds its maximum exposure")
+        if min_count and pid in config.excludes:
+            raise ValueError(f"Player {pid!r} is excluded but has a positive min_exposure")
+        total_minimum += min_count
+    for pid in config.locks:
+        if max_exposure_count(pid, config) < n:
+            raise ValueError(f"Player {pid!r} is locked into every lineup but has a maximum "
+                             f"exposure below 1; use min_exposure instead of a lock")
+    if total_minimum > 9 * n:
+        raise ValueError("min_exposure requires more roster spots than the portfolio has")
+
+
+def max_exposure_count(pid: str, config: Config) -> int:
+    """Maximum number of lineups player `pid` may appear in."""
+    fraction = config.max_exposure.get(pid, config.global_max_exposure)
+    if fraction is None:
+        return config.num_lineups
+    return exposure_count(fraction, config.num_lineups, upper=True)
 
 
 @dataclass
@@ -349,7 +413,7 @@ class ModelData:
     costs: NDArray[np.float64]
     lower: NDArray[np.float64]
     upper: NDArray[np.float64]
-    integrality: NDArray[np.float64]
+    integrality: NDArray[np.int8]
     rows: list[dict[int, float]]
     row_lower: list[float]
     row_upper: list[float]
@@ -429,7 +493,7 @@ def build_model(players: Sequence[Player], config: Config) -> ModelData:
         z_index = {pair: size + i for i, pair in enumerate(variance_pairs)}
         size += len(variance_pairs)
 
-    integrality = np.ones(size)
+    integrality = np.ones(size, dtype=np.int8)
     for z in z_index.values():
         integrality[z] = 0  # continuous; linked exactly to binary x[j]*x[k] below
     data = ModelData(np.zeros(size), np.zeros(size), np.ones(size), integrality, [], [], [], sigma=sigma)
@@ -527,18 +591,51 @@ def build_model(players: Sequence[Player], config: Config) -> ModelData:
                              if other.team == p.opponent and other.position in ("RB", "WR", "TE")}
                 data.add({**opponents, i: -1}, 0, math.inf)
     if config.avoid_dst_opponents:
-        for coefficients, lower, upper in dst_conflict_rows(players, "aggregate"):
-            data.add(coefficients, lower, upper)
+        for coefficients, row_lower, row_upper in dst_conflict_rows(players, "aggregate"):
+            data.add(coefficients, row_lower, row_upper)
     return data
 
 
 def generate_lineups(players: Sequence[Player], config: Config = Config()) -> tuple[Lineup, ...]:
+    """Generate `config.num_lineups` lineups sequentially.
+
+    Each lineup maximizes projected points subject to the roster rules, the
+    overlap cuts against every earlier lineup, and the exposure limits. With
+    `config.randomness > 0`, each solve maximizes a randomly perturbed copy
+    of the projections instead (the returned lineups still report the
+    original projections).
+
+    Exposure limits are enforced greedily: a player is barred once they
+    reach their maximum count, and forced into every remaining lineup once
+    the remaining lineups are only just enough to reach their minimum. If
+    that leaves a later lineup infeasible, OptimizationError is raised.
+    """
     players = tuple(players)
     data = build_model(players, config)
+    n = len(players)
+    num_lineups = config.num_lineups
+    base_lower = data.lower[:n].copy()
+    base_upper = data.upper[:n].copy()
+    base_costs = data.costs[:n].copy()
+    max_counts = [max_exposure_count(p.id, config) for p in players]
+    min_counts = [exposure_count(config.min_exposure.get(p.id, 0.0), num_lineups, upper=False)
+                  for p in players]
+    counts = [0] * n
+    rng = np.random.default_rng(config.seed) if config.randomness else None
     lineups: list[Lineup] = []
-    for number in range(1, config.num_lineups + 1):
+    for number in range(1, num_lineups + 1):
+        remaining = num_lineups - number + 1  # including this lineup
+        for i in range(n):
+            data.lower[i] = base_lower[i]
+            data.upper[i] = base_upper[i]
+            if counts[i] >= max_counts[i]:
+                data.upper[i] = 0
+            elif min_counts[i] - counts[i] >= remaining:
+                data.lower[i] = 1
+        if rng is not None:
+            data.costs[:n] = base_costs * (1.0 + rng.normal(0.0, config.randomness, n))
         starts, indices, values = data.sparse_rows()
-        matrix = csr_matrix((values, indices, starts), shape=(len(data.rows), len(data.costs)))
+        matrix: csr_matrix = csr_matrix((values, indices, starts), shape=(len(data.rows), len(data.costs)))
         result = milp(
             data.costs, integrality=data.integrality,
             bounds=Bounds(data.lower, data.upper),
@@ -547,16 +644,19 @@ def generate_lineups(players: Sequence[Player], config: Config = Config()) -> tu
         )
         if result.status != 0 or result.x is None:
             raise OptimizationError(
-                f"Lineup {number}/{config.num_lineups}: {result.message}. "
+                f"Lineup {number}/{num_lineups}: {result.message}. "
                 f"Only {len(lineups)} lineups solved; no partial output written. "
-                "Relax constraints, request fewer lineups, or increase the time limit."
+                "Relax constraints or exposure limits, request fewer lineups, "
+                "or increase the time limit."
             )
-        selected = [i for i in range(len(players)) if result.x[i] > 0.5]
+        selected = [i for i in range(n) if result.x[i] > 0.5]
         if len(selected) != 9:
             raise OptimizationError("Solver returned an invalid roster size")
         lineup = Lineup(tuple(players[i] for i in selected))
         lineup.slot_players()
         lineups.append(lineup)
+        for i in selected:
+            counts[i] += 1
         if number < config.num_lineups:
             data.add({i: 1 for i in selected}, -math.inf, config.max_overlap)
             if data.sigma is not None and (
@@ -615,28 +715,101 @@ def realized_correlation(lineup_a: Lineup, lineup_b: Lineup, moments: Moments) -
 
 
 
-def write_lineups(path: Path, lineups: Sequence[Lineup]) -> None:
-    """Replace output only after every lineup is generated and serialized."""
+# Column headers of each site's classic NFL bulk-upload template, in slot
+# order. Upload rows contain only player IDs, so these formats carry no
+# salary/projection columns. Verify against the site's current template
+# before relying on them; sites occasionally change upload layouts.
+UPLOAD_HEADERS: dict[str, tuple[str, ...]] = {
+    "draftkings": ("QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "DST"),
+    "fanduel": ("QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "DEF"),
+}
+OUTPUT_FORMATS = ("ids", "readable", *UPLOAD_HEADERS)
+
+
+def _lineup_rows(lineups: Sequence[Lineup], output_format: str) -> list[tuple[object, ...]]:
+    if output_format in UPLOAD_HEADERS:
+        rows: list[tuple[object, ...]] = [UPLOAD_HEADERS[output_format]]
+        rows.extend(tuple(p.id for p in lineup.slot_players()) for lineup in lineups)
+        return rows
+    if output_format == "readable":
+        rows = [("lineup", *SLOTS, "salary", "projection")]
+        rows.extend((number, *(f"{p.name} ({p.team})" for p in lineup.slot_players()),
+                     lineup.salary, f"{lineup.projection:.2f}")
+                    for number, lineup in enumerate(lineups, 1))
+        return rows
+    if output_format == "ids":
+        rows = [(*SLOTS, "salary", "projection")]
+        rows.extend((*(p.id for p in lineup.slot_players()), lineup.salary, f"{lineup.projection:.6f}")
+                    for lineup in lineups)
+        return rows
+    raise ValueError(f"Unknown output format: {output_format!r}. Choices: {list(OUTPUT_FORMATS)}")
+
+
+def write_lineups(path: Path, lineups: Sequence[Lineup], output_format: str = "ids") -> None:
+    """Write lineups as CSV, replacing `path` only after every row is serialized.
+
+    Formats: "ids" (player IDs per slot plus salary and projection; the
+    default), "readable" (names and teams per slot plus totals),
+    "draftkings" and "fanduel" (each site's bulk-upload layout: IDs only).
+    """
+    rows = _lineup_rows(lineups, output_format)
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8",
                                          dir=path.parent, delete=False, suffix=".csv") as stream:
             temporary = Path(stream.name)
-            writer = csv.writer(stream)
-            writer.writerow((*SLOTS, "salary", "projection"))
-            for lineup in lineups:
-                writer.writerow((*(p.id for p in lineup.slot_players()),
-                                 lineup.salary, f"{lineup.projection:.6f}"))
+            csv.writer(stream).writerows(rows)
         os.replace(temporary, path)
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()
 
 
+def _parse_fraction(text: str) -> float:
+    """Parse "0.3" or "30%" as a fraction."""
+    text = text.strip()
+    try:
+        return float(text[:-1]) / 100 if text.endswith("%") else float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid fraction: {text!r}") from None
+
+
+def _parse_exposure(text: str) -> tuple[str, float]:
+    pid, sep, value = text.rpartition("=")
+    if not sep or not pid.strip():
+        raise argparse.ArgumentTypeError(f"expected ID=FRACTION (e.g. 12345=0.3), got {text!r}")
+    return pid.strip(), _parse_fraction(value)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("players", type=Path)
-    parser.add_argument("output", type=Path)
+    parser = argparse.ArgumentParser(
+        description="Generate a multi-entry portfolio of NFL classic DFS lineups "
+                    "(DraftKings or FanDuel) with an open-source MILP solver.",
+        usage="%(prog)s [options] PLAYERS OUTPUT\n"
+              "       %(prog)s [options] --salaries FILE --projections FILE OUTPUT",
+    )
+    parser.add_argument("paths", type=Path, nargs="+", metavar="PATH",
+                        help="PLAYERS OUTPUT, or just OUTPUT when --salaries is used")
+    source = parser.add_argument_group("site salary file input (alternative to PLAYERS)")
+    source.add_argument("--salaries", type=Path, default=None,
+                        help="DraftKings DKSalaries.csv or FanDuel player list (matching --site)")
+    source.add_argument("--projections", type=Path, default=None,
+                        help="CSV with a projection column plus id or name columns")
+    source.add_argument("--match-by", choices=("id", "name"), default="id",
+                        help="How projection rows are matched to salary-file players")
+    source.add_argument("--drop-unprojected", action="store_true",
+                        help="Leave out salary-file players that have no projection")
+    parser.add_argument("--format", choices=OUTPUT_FORMATS, default=None, dest="output_format",
+                        help="Output layout; defaults to the --site bulk-upload format")
+    parser.add_argument("--max-exposure", type=_parse_exposure, action="append", default=[],
+                        metavar="ID=FRACTION", help="Maximum share of lineups for a player (repeatable)")
+    parser.add_argument("--min-exposure", type=_parse_exposure, action="append", default=[],
+                        metavar="ID=FRACTION", help="Minimum share of lineups for a player (repeatable)")
+    parser.add_argument("--global-max-exposure", type=_parse_fraction, default=None, metavar="FRACTION",
+                        help="Maximum share of lineups for any player without its own --max-exposure")
+    parser.add_argument("--randomness", type=float, default=0.0,
+                        help="Relative std. dev. of projection noise per lineup (e.g. 0.1)")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for --randomness")
     parser.add_argument("--site", choices=RULES, default="draftkings")
     parser.add_argument("--lineups", type=int, default=1)
     parser.add_argument("--max-overlap", type=int, default=7)
@@ -659,7 +832,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--time-limit", type=float, default=60)
     args = parser.parse_args(argv)
-    if args.players.resolve() == args.output.resolve():
+    projections_path: Path | None = args.projections
+    if args.salaries is not None:
+        if projections_path is None:
+            parser.error("--salaries requires --projections")
+        if len(args.paths) != 1:
+            parser.error("with --salaries, give only the OUTPUT path")
+        inputs = [args.salaries, projections_path]
+        output = args.paths[0]
+    else:
+        if args.projections is not None:
+            parser.error("--projections requires --salaries")
+        if len(args.paths) != 2:
+            parser.error("expected PLAYERS and OUTPUT paths")
+        inputs = [args.paths[0]]
+        output = args.paths[1]
+    if any(path.resolve() == output.resolve() for path in inputs):
         parser.error("Input and output must be different files")
     manual_stacking = (args.stack, args.bring_back, args.allow_dst_opponents, args.secondary_stack)
     if args.strategy is not None and any(value is not None for value in manual_stacking):
@@ -674,6 +862,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         secondary_stack_positions=(tuple(args.secondary_stack_positions)
                                    if args.secondary_stack_positions else ("RB", "WR", "TE")),
         flex_positions=tuple(args.flex_positions) if args.flex_positions else ("RB", "WR", "TE"),
+        max_exposure=dict(args.max_exposure), min_exposure=dict(args.min_exposure),
+        global_max_exposure=args.global_max_exposure,
+        randomness=args.randomness, seed=args.seed,
     )
     if args.strategy is not None:
         config = apply_strategy(config, args.strategy)
@@ -684,12 +875,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             secondary_stack=args.secondary_stack or 0,
         )
     try:
-        lineups = generate_lineups(load_players(args.players), config)
-        write_lineups(args.output, lineups)
+        if args.salaries is not None:
+            from .salaries import load_site_salaries, merge_projections
+
+            assert projections_path is not None  # checked when parsing arguments
+            merged = merge_projections(
+                load_site_salaries(args.salaries, args.site), projections_path,
+                key=args.match_by, drop_unprojected=args.drop_unprojected,
+            )
+            if merged.dropped:
+                print(f"Note: left out {len(merged.dropped)} players with no projection", file=sys.stderr)
+            if merged.unused:
+                print(f"Note: {len(merged.unused)} projection rows matched no player in the salary file",
+                      file=sys.stderr)
+            players = merged.players
+        else:
+            players = load_players(args.paths[0])
+        lineups = generate_lineups(players, config)
+        write_lineups(output, lineups, args.output_format or args.site)
     except (OSError, ValueError, OptimizationError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
-    print(f"Wrote {len(lineups)} optimal lineups to {args.output}")
+    kind = "lineups" if config.randomness else "optimal lineups"
+    print(f"Wrote {len(lineups)} {kind} to {output}")
     return 0
 
 

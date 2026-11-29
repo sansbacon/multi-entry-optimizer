@@ -6,7 +6,6 @@ mathematical/statistical correctness only; per the module's own
 docstring, none of this is validated against real NFL outcomes.
 """
 
-import itertools
 import math
 from pathlib import Path
 
@@ -15,14 +14,20 @@ import pytest
 
 from multi_entry_optimizer import Config, Lineup, Moments, Player, load_players
 from multi_entry_optimizer.probability import (
-    BaselineComparison, CoverageSelection, SuccessDiagnostics,
-    brute_force_best_coverage, compare_to_sequential_baseline,
-    compute_success_diagnostics, evaluate_portfolios_success_rates,
-    generate_candidate_pool, greedy_scenario_coverage, marginal_success_probability,
-    pairwise_joint_survival, score_lineups_against_scenarios, select_portfolio_by_coverage,
-    simulate_player_level_scenarios, simulate_union_probability,
+    BaselineComparison,
+    brute_force_best_coverage,
+    compare_to_sequential_baseline,
+    compute_success_diagnostics,
+    evaluate_portfolios_success_rates,
+    generate_candidate_pool,
+    greedy_scenario_coverage,
+    marginal_success_probability,
+    pairwise_joint_survival,
+    score_lineups_against_scenarios,
+    select_portfolio_by_coverage,
+    simulate_player_level_scenarios,
+    simulate_union_probability,
 )
-
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -380,7 +385,6 @@ def test_evaluate_portfolios_success_rates_shares_one_simulation(pool):
     from multi_entry_optimizer import generate_lineups
     lineups_a = generate_lineups(pool, config)
     lineups_b = generate_lineups(pool, Config(num_lineups=2, max_overlap=5, avoid_dst_opponents=False))
-    rng = np.random.default_rng(1)
     all_ids = sorted({p.id for lu in (*lineups_a, *lineups_b) for p in lu.players})
     n = len(all_ids)
     sigma = np.eye(n) * 4.0
@@ -401,7 +405,6 @@ def test_evaluate_portfolios_success_rates_rejects_empty():
 
 def test_compare_to_sequential_baseline_requires_distinct_seeds(pool):
     config = Config(num_lineups=1, max_overlap=6)
-    players_by_id = {p.id: p for p in pool}
     sigma = np.eye(len(pool)) * 4.0
     moments = dense_moments(pool, sigma)
     with pytest.raises(ValueError, match="must differ"):
@@ -416,8 +419,6 @@ def test_compare_to_sequential_baseline_held_out_evaluation(pool):
     sigma = np.eye(len(pool)) * 6.0
     # Add mild same-team positive correlation so coverage selection has a
     # genuine diversification incentive to act on.
-    teams = sorted({p.team for p in pool})
-    team_index = {t: i for i, t in enumerate(teams)}
     for i, pi in enumerate(pool):
         for j, pj in enumerate(pool):
             if i < j and pi.team == pj.team:
