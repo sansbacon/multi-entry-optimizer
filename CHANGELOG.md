@@ -4,6 +4,40 @@ All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this
 project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - Unreleased
+
+### Added
+
+- **FLEX by kickoff** ([#6](https://github.com/sansbacon/multi-entry-optimizer/issues/6)): optional `Player.game_time` (CSV
+  `game_time` column, ISO 8601; DraftKings salary files supply it from
+  `Game Info`). When every FLEX candidate has one, the latest kickoff goes
+  to FLEX to keep late swap open.
+- **Partial output** ([#7](https://github.com/sansbacon/multi-entry-optimizer/issues/7)): `OptimizationError.partial_lineups`
+  holds the lineups solved before a failure; CLI `--allow-partial` writes
+  them and exits with code 2.
+- **Moments on the command line** ([#8](https://github.com/sansbacon/multi-entry-optimizer/issues/8)): new
+  `multi_entry_optimizer.moments_io` (`load_moments`, `save_moments`) with a
+  JSON format; CLI `--moments`, `--variance-floor`, `--covariance-cap`,
+  `--correlation-ceiling`, and `--diagnostics THRESHOLD` / `--simulations`
+  for a success-probability summary.
+- **Ownership** ([#9](https://github.com/sansbacon/multi-entry-optimizer/issues/9)): optional `Player.ownership` (CSV or
+  projections-file `ownership` column), `Config.max_total_ownership` and
+  `Config.ownership_penalty`; CLI `--max-total-ownership` and
+  `--ownership-penalty`.
+- **CI** ([#11](https://github.com/sansbacon/multi-entry-optimizer/issues/11)): coverage reporting with a 95% minimum and a
+  smoke test that installs the built wheel in a clean environment.
+- **Documentation site** ([#12](https://github.com/sansbacon/multi-entry-optimizer/issues/12)): mkdocs-material with an API
+  reference generated from docstrings, built on every pull request and
+  deployed to GitHub Pages from `main`; `docs` extra and a `Documentation`
+  project URL.
+
+### Changed
+
+- `merge_projections` also reads optional `ownership` and `game_time`
+  columns from the projections file.
+- The `OptimizationError` message no longer says "no partial output
+  written"; the CLI explains what was or was not written.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
@@ -180,7 +214,7 @@ below).
   invariant `dict[int, float]`).
 - Excluded `Picking-Winners.pdf` and `documents/*.md` (substantial
   extracted manuscript text) from version control; see
-  [NOTICE.md](NOTICE.md).
+  [NOTICE.md](https://github.com/sansbacon/multi-entry-optimizer/blob/main/NOTICE.md).
 - Removed third-party and development-only material from the public
   repository: `picking_winners.jl` (now linked to its original
   repository instead), the internal paper-implementation plan, and the

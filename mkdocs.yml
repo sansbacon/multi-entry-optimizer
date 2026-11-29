@@ -1,0 +1,62 @@
+site_name: multi-entry-optimizer
+site_description: Open-source mixed-integer NFL DFS multi-entry lineup generation
+site_url: https://sansbacon.github.io/multi-entry-optimizer/
+repo_url: https://github.com/sansbacon/multi-entry-optimizer
+repo_name: sansbacon/multi-entry-optimizer
+edit_uri: ""
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            filters: ["!^_"]
+            show_if_no_docstring: true
+
+nav:
+  - User guide: index.md
+  - API reference:
+      - Lineup generation: api/lineups.md
+      - Salary import: api/salaries.md
+      - Moments files: api/moments_io.md
+      - Probability diagnostics: api/probability.md
+      - Historical evaluation: api/evaluation.md
+  - Changelog: changelog.md
+  - Releasing: releasing.md

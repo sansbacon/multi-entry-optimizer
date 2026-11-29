@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multi-entry-optimizer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Open-source mixed-integer NFL DFS lineup generation"
 readme = "README.md"
 license = "MIT"
@@ -38,13 +38,20 @@ dependencies = ["scipy>=1.11,<2", "numpy>=1.24,<3"]
 [project.optional-dependencies]
 dev = [
     "pytest>=8,<10",
+    "pytest-cov>=6",
     "ruff>=0.17,<0.18",
     "mypy>=2.4,<3",
     "scipy-stubs>=1.18; python_version >= '3.12'",  # stubs track SciPy, which needs 3.12+; mypy runs on 3.12
 ]
+docs = [
+    "mkdocs>=1.6,<2",
+    "mkdocs-material>=9.5,<10",
+    "mkdocstrings[python]>=1.0,<2",
+]
 
 [project.urls]
 Homepage = "https://github.com/sansbacon/multi-entry-optimizer"
+Documentation = "https://sansbacon.github.io/multi-entry-optimizer/"
 Repository = "https://github.com/sansbacon/multi-entry-optimizer"
 Issues = "https://github.com/sansbacon/multi-entry-optimizer/issues"
 Changelog = "https://github.com/sansbacon/multi-entry-optimizer/blob/main/CHANGELOG.md"
@@ -57,6 +64,14 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["multi_entry_optimizer"]
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
 
 [tool.ruff]
 line-length = 120

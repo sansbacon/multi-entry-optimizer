@@ -62,9 +62,11 @@ write_lineups(Path("lineups.csv"), lineups)
   projection-maximizing MILP with DraftKings/FanDuel classic-contest
   rules, overlap control, locks/excludes, QB stacking, bring-back, and
   DST-vs-offense avoidance.
-- **Portfolio controls**: per-player and global exposure limits, and
-  seeded projection randomness for diversity. See
-  [Exposure, randomness, and output formats](#exposure-randomness-and-output-formats).
+- **Portfolio controls**: per-player and global exposure limits,
+  seeded projection randomness for diversity, and optional projected
+  ownership caps or penalties. See
+  [Exposure, randomness, and output formats](#exposure-randomness-and-output-formats)
+  and [Ownership](#ownership).
 - **Site files in and out**: read DraftKings/FanDuel salary downloads
   joined with your projections, and write each site's bulk-upload CSV.
 - **Strategic and stacking options** (opt-in): team-concentration bounds,
@@ -74,11 +76,12 @@ write_lineups(Path("lineups.csv"), lineups)
   stack/bring-back/avoidance combinations by name.
 - **Optional moment-aware constraints**: variance floors, covariance
   caps, and correlation ceilings via a linearized MILP, plus post-solve
-  variance/covariance/correlation diagnostics. See
-  [Moment-aware constraints](#moment-aware-constraints-optional-python-api-only).
-- **`multi_entry_optimizer.probability`** (optional, Python API only):
-  Gaussian and Monte Carlo success-probability diagnostics, plus greedy
-  scenario-coverage portfolio selection. See
+  variance/covariance/correlation diagnostics, from Python or a moments
+  JSON file on the command line. See
+  [Moment-aware constraints](#moment-aware-constraints-optional).
+- **`multi_entry_optimizer.probability`** (optional): Gaussian and Monte
+  Carlo success-probability diagnostics (also `--diagnostics` on the
+  command line), plus greedy scenario-coverage portfolio selection. See
   [Probability diagnostics](#probability-diagnostics-optional).
 - **`multi_entry_optimizer.evaluation`** (optional tooling): historical
   contest replay, chronological calibration splitting, projection
@@ -105,6 +108,12 @@ id,name,position,team,opponent,salary,projection
 - `salary`: positive integer, no currency symbol or thousands separator.
 - `projection`: finite floating-point fantasy points, including zero or
   negative values. Supply projections using the selected contest's scoring.
+- `game_time` (optional): ISO 8601 kickoff, e.g. `2026-09-13T13:00` or
+  with an offset (`2026-09-13T13:00-04:00`); use one style for the whole
+  file. When every FLEX candidate has one, the latest-starting candidate
+  is placed in FLEX so the entry stays swappable late.
+- `ownership` (optional): projected ownership in percent (`12.5` or
+  `12.5%`), used only by the [ownership](#ownership) options.
 
 CSV headers are lowercase and case-sensitive. Position and team values
 are normalized to uppercase. Empty pools, missing values, duplicate IDs,
@@ -190,6 +199,29 @@ Options:
   [Exposure, randomness, and output formats](#exposure-randomness-and-output-formats).
 - `--salaries`, `--projections`, `--match-by`, `--drop-unprojected`: see
   [Site salary files instead](#site-salary-files-instead).
+- `--allow-partial`: if a later lineup cannot be solved, write the lineups
+  solved so far and exit with code 2 instead of writing nothing. From
+  Python, the raised `OptimizationError` carries them as
+  `partial_lineups`.
+- `--max-total-ownership`, `--ownership-penalty`: see [Ownership](#ownership).
+- `--moments`, `--variance-floor`, `--covariance-cap`,
+  `--correlation-ceiling`, `--diagnostics THRESHOLD`, `--simulations`: see
+  [Moment-aware constraints](#moment-aware-constraints-optional).
+
+### Ownership
+
+With an `ownership` column (or an `ownership` column in the projections
+file used with `--salaries`):
+
+- `--max-total-ownership PERCENT` caps the sum of the nine players'
+  ownership in each lineup (e.g. `120`).
+- `--ownership-penalty POINTS` maximizes `projection - POINTS * ownership`
+  instead of projection alone, so `0.1` treats 10% ownership as costing one
+  point.
+
+Both need ownership for every player in the pool. They are heuristics for
+being different from the field, not a model of expected payout. Python:
+`Config(max_total_ownership=120, ownership_penalty=0.1)`.
 
 ### Exposure, randomness, and output formats
 
@@ -275,17 +307,15 @@ multi-entry-optimizer examples\players.csv lineups.csv --lineups 20 --strategy s
 multi-entry-optimizer examples\players.csv lineups.csv --lineups 20 --strategic-max-teams 3 --secondary-stack 2 --flex-positions WR TE
 ```
 
-Output columns are `QB,RB1,RB2,WR1,WR2,WR3,TE,FLEX,DST,salary,projection`,
-with input IDs in the roster columns. This is an analysis CSV, **not a
-site-upload template**: official templates may require repeated position
-headers, contest metadata, or different player-ID formatting. Roster-slot
-assignment follows input order within positions; it is not late-swap-aware.
-Projection output is rounded to six decimals, but optimization uses the
-original floating-point inputs.
+See [output formats](#exposure-randomness-and-output-formats) for the
+CSV layouts. Within a position, slots follow input order, except that the
+latest kickoff goes to FLEX when `game_time` is known for every candidate.
+Optimization uses the original floating-point projections.
 
 The command exits nonzero with an explanation if the complete requested
-portfolio cannot be solved. An existing output is preserved on failure.
-No incumbent from a time-limited solve is reported as optimal.
+portfolio cannot be solved, and an existing output is preserved, unless
+`--allow-partial` is given. No incumbent from a time-limited solve is
+reported as optimal.
 
 ## Python API
 
@@ -299,12 +329,32 @@ lineups = generate_lineups(players, config)
 write_lineups(Path("lineups.csv"), lineups, "draftkings")
 ```
 
-### Moment-aware constraints (optional, Python API only)
+### Moment-aware constraints (optional)
 
-There are no CLI flags for `Moments`/`variance_floor`/`covariance_cap`/
-`correlation_ceiling`: a full covariance dataset doesn't fit a CLI flag,
-so this is Python-API only (consistent with `multi_entry_optimizer.evaluation`
-having no CLI either).
+On the command line, put the variances and covariances in a JSON file and
+pass it with `--moments`:
+
+```json
+{
+  "scoring_version": "dk-classic-2026",
+  "as_of": "2026-09-10",
+  "missing_covariance_policy": "assume_independent",
+  "variance": {"A_QB": 64.0, "A_WR1": 49.0},
+  "covariance": [["A_QB", "A_WR1", 20.5]]
+}
+```
+
+```powershell
+multi-entry-optimizer players.csv lineups.csv --lineups 20 --moments moments.json --variance-floor 900 --diagnostics 160
+```
+
+`variance` needs every player in the pool; unlisted covariance pairs are
+treated as zero. `--diagnostics THRESHOLD` prints, after writing the
+lineups, the Monte Carlo probability that at least one lineup reaches the
+threshold, the U2 surrogate, and each lineup's own probability, all under
+the supplied moments (`--simulations` sets the number of draws and
+`--seed` the random seed). `load_moments`/`save_moments` read and write
+the same file from Python.
 
 ```python
 from multi_entry_optimizer import Config, Moments, generate_lineups, lineup_variance, realized_correlation
@@ -450,7 +500,7 @@ for tournament payout. QB stacks, the secondary stack, and strategic team
 concentration are correlation/diversification heuristics, not a full
 covariance model, unless `Moments` is explicitly supplied (see above).
 Maximizing projections does not by itself maximize tournament win
-probability or expected payout. Ownership, contest simulation, and payout
+probability or expected payout. Opponents' lineups, contest simulation, and payout
 structures beyond `multi_entry_optimizer.evaluation` are not modeled.
 Exposure limits are enforced greedily, lineup by lineup, rather than
 optimized across the whole portfolio at once.

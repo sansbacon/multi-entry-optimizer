@@ -25,8 +25,13 @@ jobs:
       - name: Install package with dev dependencies
         run: python -m pip install -e ".[dev]"
 
-      - name: Run tests
-        run: python -m pytest tests/ -q
+      - name: Run tests with coverage
+        # The minimum coverage is set by [tool.coverage.report] fail_under.
+        run: python -m pytest tests/ -q --cov=multi_entry_optimizer --cov-report=term-missing
+
+      - name: Coverage summary
+        if: matrix.python-version == '3.12'
+        run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     name: Lint and type check
@@ -46,7 +51,7 @@ jobs:
         run: python scripts/check_release.py
 
       - name: Ruff
-        run: ruff check src tests
+        run: ruff check src tests scripts
 
       - name: Mypy
         run: mypy
@@ -68,6 +73,18 @@ jobs:
 
       - name: Build sdist and wheel
         run: python -m build
+
+      - name: Smoke-test the built wheel in a clean environment
+        # Run from outside the checkout so the installed wheel, not the
+        # source tree, is what gets imported.
+        run: |
+          python -m venv /tmp/wheel-env
+          /tmp/wheel-env/bin/python -m pip install dist/*.whl
+          cd /tmp
+          /tmp/wheel-env/bin/multi-entry-optimizer --help > /dev/null
+          /tmp/wheel-env/bin/multi-entry-optimizer "$GITHUB_WORKSPACE/examples/players.csv" lineups.csv --lineups 3 --format readable
+          test "$(wc -l < lineups.csv)" -eq 4
+          /tmp/wheel-env/bin/python -c "import multi_entry_optimizer as m, multi_entry_optimizer.evaluation, multi_entry_optimizer.probability; print(m.__version__)"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
